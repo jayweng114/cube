@@ -28,6 +28,9 @@ button:focus-visible{outline:3px solid #2f7de1}
 #seq b{background:var(--ink);color:var(--bg);padding:0 5px;border-radius:4px}
 #ups,#pal{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
 #ups button,#pal button{min-width:0;padding:8px 0;line-height:1.3;white-space:pre-line}
+#erase[aria-pressed=true]{border:3px solid var(--ink);font-weight:700}
+#warn{color:#d22535;font-weight:700;min-height:1.6em}
+@media(prefers-color-scheme:dark){#warn{color:#ff8a93}}
 </style>
 </head>
 <body>
@@ -43,6 +46,8 @@ button:focus-visible{outline:3px solid #2f7de1}
 <input id="file" type="file" accept="image/*" hidden>
 <p>選顏色，再點格子或用手指滑過填色：</p>
 <div class="row" id="pal"></div>
+<div class="row"><button id="erase" aria-pressed="false">橡皮擦</button></div>
+<p id="warn" role="alert"></p>
 <div id="net"></div>
 <p>拿方塊時讓<strong>白色中心朝上、綠色中心朝自己</strong>。</p>
 
@@ -76,7 +81,7 @@ function draw(){
   });
   [...$('pal').children].forEach(b=>{
     const c=b.dataset.c;
-    b.setAttribute('aria-pressed',c==pick);
+    b.setAttribute('aria-pressed',c==pick);$('erase').setAttribute('aria-pressed',pick=='');
     b.textContent=NAME[c]+'\n'+s.filter(x=>x==c).length+'/9';
   });
   $('prev').disabled=!states.length||i==0;
@@ -90,7 +95,7 @@ function draw(){
     $('seq').innerHTML=moves.map((m,k)=>k==i?`<b>${m}</b>`:m).join(' ');
   }
 }
-function reset(msg=''){states=[];moves=[];i=0;$('move').textContent=msg;$('seq').textContent='';draw()}
+function reset(msg=''){$('warn').textContent='';states=[];moves=[];i=0;$('move').textContent=msg;$('seq').textContent='';draw()}
 function check(str){
   for(const c of F)if([...str].filter(x=>x==c).length!=9)return'每種顏色要剛好 9 格。';
   const c=Cube.fromString(str),sum=a=>a.reduce((x,y)=>x+y,0),
@@ -129,6 +134,17 @@ function shortest(str){
   });
   return best;
 }
+const PIECES=[[5,10],[7,19],[3,37],[1,46],[32,16],[28,25],[30,43],[34,52],[23,12],[21,41],[50,39],[48,14],[8,9,20],[6,18,38],[0,36,47],[2,45,11],[29,26,15],[27,44,24],[33,53,42],[35,17,51]];
+const OPP={U:'D',D:'U',R:'L',L:'R',F:'B',B:'F'};
+function blocked(n,c){
+  if(!c)return;
+  const corner=n%9%2==0,kind=corner?'角塊':'邊塊';
+  if(s.filter((x,j)=>x==c&&j!=n&&j%9!=4&&(j%9%2==0)==corner).length>=4)return`${NAME[c]}色的${kind}已經有 4 格了。`;
+  const piece=PIECES.find(p=>p.includes(n)),col=piece.map(j=>j==n?c:s[j]),set=col.filter(x=>x);
+  if(set.some((x,a)=>set.some((y,b)=>a!=b&&(x==y||OPP[x]==y))))return`同一個${kind}不會同時有相同色或相對色。`;
+  const key=a=>[...a].sort().join('');
+  if(set.length==col.length&&PIECES.some(p=>p!=piece&&p.length==piece.length&&p.every(j=>s[j])&&key(p.map(j=>s[j]))==key(col)))return`${col.map(x=>NAME[x]).join('')}這個${kind}已經填過了。`;
+}
 for(const c of F){
   const b=document.createElement('button');
   b.dataset.c=c;b.style.background=COL[c];
@@ -141,7 +157,14 @@ for(const c of F){
   for(let k=0;k<9;k++){
     const b=document.createElement('button'),n=f*9+k;
     b.dataset.n=n;
-    b.onclick=()=>{if(k==4)return;if(states.length){s=[...states[i]]}if(shots[f])shots[f][k]=null;s[n]=pick;reset()};
+    b.onclick=()=>{
+      if(k==4)return;
+      if(states.length)s=[...states[i]];
+      const why=blocked(n,pick);
+      if(why){$('warn').textContent=why+'請先用橡皮擦清掉填錯的格子。';draw();return}
+      if(shots[f])shots[f][k]=null;
+      s[n]=pick;reset();
+    };
     d.append(b);
   }
   $('net').append(d);
@@ -169,16 +192,16 @@ function paintCrop(grid){
   for(let j=0;j<4;j++){g.strokeRect(30+j*80,30,0,240);g.strokeRect(30,30+j*80,240,0)}
 }
 function classify(){
-  const ref=DEF.map((d,f)=>shots[f]?shots[f][4]:d),left=[8,8,8,8,8,8],list=[];
+  const ref=DEF.map((d,f)=>shots[f]?shots[f][4]:d),left=[0,1,2,3,4,5].map(()=>[4,4]),list=[];
   for(let n=0;n<54;n++){
     const f=Math.floor(n/9),k=n%9;
     if(k==4)continue;
     const v=shots[f]&&shots[f][k];
     if(v){s[n]='';ref.forEach((r,c)=>list.push([dist(v,r),n,c]))}
-    else if(s[n])left[F.indexOf(s[n])]--;
+    else if(s[n])left[F.indexOf(s[n])][k%2]--;
   }
   list.sort((a,b)=>a[0]-b[0]);
-  for(const [,n,c] of list)if(!s[n]&&left[c]>0){s[n]=F[c];left[c]--}
+  for(const [,n,c] of list){const t=n%9%2;if(!s[n]&&left[c][t]>0){s[n]=F[c];left[c][t]--}}
 }
 [...F].forEach((c,f)=>{
   const b=document.createElement('button');
@@ -211,6 +234,7 @@ $('apply').onclick=()=>{
   classify();$('crop').hidden=true;
   reset(`已讀取 ${Object.keys(shots).length}/6 面。全部讀完後請逐格核對，錯的直接塗改。`);
 };
+$('erase').onclick=()=>{pick='';draw()};
 $('solve').onclick=()=>{
   if(states.length)s=[...states[i]];
   reset();
