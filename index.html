@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>魔術方塊還原助手</title>
+<meta name="claude:search" content="3x3 魔術方塊解題器（Rubik's cube solver）。在展開圖上填入方塊顏色，算出還原步驟，並逐步顯示每次轉動後的樣子。">
+<style>
+:root{box-sizing:border-box;--bg:#e9edf2;--ink:#17202b;--card:#fff;--line:#aab4c0;color-scheme:light dark;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#171b22;--ink:#eef1f5;--card:#242b35;--line:#566171}}
+:root[data-theme=dark]{--bg:#171b22;--ink:#eef1f5;--card:#242b35;--line:#566171}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Noto Sans TC",sans-serif}
+main{max-width:560px;margin:auto;padding:20px 14px}
+h1{font-size:1.6rem;margin:0 0 4px}
+p{margin:6px 0}
+#net{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:14px 0}
+.face{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:#101317;padding:3px;border-radius:5px}
+.face button{aspect-ratio:1;padding:0;border:0;border-radius:3px;font-size:10px;color:#111;min-width:0}
+button{font:inherit;cursor:pointer;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 14px}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:3px solid #2f7de1}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+#pal button{flex:1;min-width:64px;color:#111;border:3px solid transparent}
+#pal button[aria-pressed=true]{border-color:var(--ink);font-weight:700}
+#move{font-size:1.4rem;font-weight:700;min-height:2.3em}
+#seq{font-size:1.05rem;word-spacing:6px}
+#seq b{background:var(--ink);color:var(--bg);padding:0 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>魔術方塊還原助手</h1>
+<p>拿方塊時讓<strong>白色中心朝上、綠色中心朝自己</strong>。選顏色，再點格子填色。</p>
+<div class="row" id="pal"></div>
+<div id="net"></div>
+<p>看側面時白色保持在上。看頂面（白）時綠色靠下方；看底面（黃）時綠色靠上方。</p>
+<div class="row">
+<button id="solve">計算解法</button>
+<button id="rand">隨機打亂試試</button>
+<button id="clear">清空重填</button>
+</div>
+<div id="move" aria-live="polite"></div>
+<div class="row"><button id="prev" disabled>上一步</button><button id="next" disabled>我轉好了，下一步</button></div>
+<p id="seq"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/cube.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/solve.js"></script>
+<script>
+const F='URFDLB',
+COL={U:'#fff',R:'#e0313d',F:'#1fa55a',D:'#ffd500',L:'#ff8a1f',B:'#2468d8'},
+NAME={U:'白',R:'紅',F:'綠',D:'黃',L:'橘',B:'藍'},
+SIDE={U:'頂面（白）',R:'右面（紅）',F:'前面（綠）',D:'底面（黃）',L:'左面（橘）',B:'背面（藍）'};
+const $=id=>document.getElementById(id);
+let s,pick='U',states=[],moves=[],i=0,ready=false;
+const blank=()=>[...Array(54)].map((_,n)=>n%9==4?F[Math.floor(n/9)]:'');
+function draw(){
+  const v=states.length?states[i]:s;
+  [...document.querySelectorAll('.face button')].forEach(b=>{
+    const n=+b.dataset.n,c=v[n];
+    b.style.background=c?COL[c]:'#69717c';
+    b.textContent=c?NAME[c]:'';
+    b.setAttribute('aria-label',SIDE[F[Math.floor(n/9)]]+' 第'+(n%9+1)+'格 '+(c?NAME[c]:'未填'));
+  });
+  [...$('pal').children].forEach(b=>{
+    const c=b.dataset.c;
+    b.setAttribute('aria-pressed',c==pick);
+    b.textContent=NAME[c]+' '+s.filter(x=>x==c).length+'/9';
+  });
+  $('prev').disabled=!states.length||i==0;
+  $('next').disabled=!states.length||i==moves.length;
+  if(states.length){
+    if(i==moves.length)$('move').textContent='完成，方塊已還原！';
+    else{
+      const m=moves[i],how=m[1]=="'"?'逆時針轉 90°':m[1]=='2'?'轉 180°':'順時針轉 90°';
+      $('move').textContent=`第 ${i+1}/${moves.length} 步 ${m}：${SIDE[m[0]]}${how}`;
+    }
+    $('seq').innerHTML=moves.map((m,k)=>k==i?`<b>${m}</b>`:m).join(' ');
+  }
+}
+function reset(msg=''){states=[];moves=[];i=0;$('move').textContent=msg;$('seq').textContent='';draw()}
+function check(str){
+  for(const c of F)if([...str].filter(x=>x==c).length!=9)return'每種顏色要剛好 9 格。';
+  const c=Cube.fromString(str),sum=a=>a.reduce((x,y)=>x+y,0),
+  par=a=>a.reduce((t,x,j)=>t+a.slice(j+1).filter(y=>y<x).length,0)%2;
+  if(c.asString()!=str||new Set(c.cp).size<8||new Set(c.ep).size<12)return'有角塊或邊塊的顏色組合不存在或重複，請檢查各面方向。';
+  if(sum(c.co)%3)return'有一個角塊被扭轉了，請核對顏色；若無誤，需手動把角塊扭回。';
+  if(sum(c.eo)%2)return'有一個邊塊被翻面了，請核對顏色；若無誤，需手動把邊塊翻回。';
+  if(par(c.cp)!=par(c.ep))return'有兩塊位置對調了，請核對顏色或方塊是否裝錯。';
+}
+for(const c of F){
+  const b=document.createElement('button');
+  b.dataset.c=c;b.style.background=COL[c];
+  b.onclick=()=>{pick=c;draw()};
+  $('pal').append(b);
+}
+[[0,1,2],[4,2,1],[2,2,2],[1,2,3],[5,2,4],[3,3,2]].forEach(([f,row,col])=>{
+  const d=document.createElement('div');
+  d.className='face';d.style.gridArea=row+'/'+col;
+  for(let k=0;k<9;k++){
+    const b=document.createElement('button'),n=f*9+k;
+    b.dataset.n=n;
+    b.onclick=()=>{if(k==4)return;if(states.length){s=[...states[i]]}s[n]=pick;reset()};
+    d.append(b);
+  }
+  $('net').append(d);
+});
+$('solve').onclick=()=>{
+  if(states.length)s=[...states[i]];
+  reset();
+  if(typeof Cube=='undefined'||!Cube.initSolver){reset('解法程式沒有載入，請確認網路後重新整理。');return}
+  if(s.includes('')){reset('還有格子沒填。');return}
+  const str=s.join(''),err=check(str);
+  if(err){reset(err);return}
+  if(Cube.fromString(str).isSolved()){reset('這顆方塊已經是還原狀態。');return}
+  $('solve').disabled=true;
+  $('move').textContent=ready?'計算中…':'計算中，第一次約需數秒…';
+  setTimeout(()=>{
+    if(!ready){Cube.initSolver();ready=true}
+    const c=Cube.fromString(str);
+    moves=c.solve().trim().split(/\s+/);
+    states=[str.split('')];
+    for(const m of moves){c.move(m);states.push(c.asString().split(''))}
+    s=[...states[0]];i=0;$('solve').disabled=false;draw();
+  },80);
+};
+$('rand').onclick=()=>{if($('solve').disabled)return;s=Cube.random().asString().split('');reset('已產生打亂狀態，按「計算解法」。')};
+$('clear').onclick=()=>{if($('solve').disabled)return;s=blank();reset()};
+$('prev').onclick=()=>{i--;draw()};
+$('next').onclick=()=>{i++;draw()};
+s=blank();draw();
+</script>
+</body>
+</html>
