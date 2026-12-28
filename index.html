@@ -33,6 +33,14 @@ button:focus-visible{outline:3px solid #2f7de1}
 <h1>魔術方塊還原助手</h1>
 <p>拿方塊時讓<strong>白色中心朝上、綠色中心朝自己</strong>。選顏色，再點格子或用手指滑過填色。</p>
 <div class="row" id="pal"></div>
+<p>也可以拍照填色（照片只在你的裝置上處理）。按下面的顏色，選那一面的照片：</p>
+<div class="row" id="ups"></div>
+<div id="crop" hidden>
+<p id="tip"></p>
+<canvas id="cv" width="300" height="300" style="width:100%;max-width:360px;touch-action:none"></canvas>
+<div class="row"><label>縮放 <input id="zoom" type="range" min="0.5" max="4" step="0.02"></label><button id="apply">套用這張</button><button id="cancel">取消</button></div>
+</div>
+<input id="file" type="file" accept="image/*" hidden>
 <div id="net"></div>
 <p>看側面時白色保持在上。看頂面（白）時綠色靠下方；看底面（黃）時綠色靠上方。</p>
 <div class="row">
@@ -129,7 +137,7 @@ for(const c of F){
   for(let k=0;k<9;k++){
     const b=document.createElement('button'),n=f*9+k;
     b.dataset.n=n;
-    b.onclick=()=>{if(k==4)return;if(states.length){s=[...states[i]]}s[n]=pick;reset()};
+    b.onclick=()=>{if(k==4)return;if(states.length){s=[...states[i]]}if(shots[f])shots[f][k]=null;s[n]=pick;reset()};
     d.append(b);
   }
   $('net').append(d);
@@ -139,6 +147,66 @@ const paint=e=>{const b=document.elementFromPoint(e.clientX,e.clientY)?.closest(
 $('net').addEventListener('pointerdown',e=>{if(e.button)return;painting=true;paint(e)});
 addEventListener('pointermove',e=>{if(painting)paint(e)});
 ['pointerup','pointercancel'].forEach(t=>addEventListener(t,()=>painting=false));
+let shots={},face=0,img=null,ox=0,oy=0,drag=null;
+const cv=$('cv'),g=cv.getContext('2d',{willReadFrequently:true});
+const lab=([r,gr,b])=>{
+  const l=v=>(v/=255)>.04045?((v+.055)/1.055)**2.4:v/12.92,h=v=>v>.008856?Math.cbrt(v):7.787*v+16/116;
+  const R=l(r),G=l(gr),B=l(b),x=h((.4124*R+.3576*G+.1805*B)/.9505),y=h(.2126*R+.7152*G+.0722*B),z=h((.0193*R+.1192*G+.9505*B)/1.089);
+  return[116*y-16,500*(x-y),200*(y-z)];
+};
+const dist=(a,b)=>Math.hypot((a[0]-b[0])*.5,a[1]-b[1],a[2]-b[2]);
+const DEF=[...F].map(c=>{const h=COL[c].length==4?COL[c].replace(/\w/g,'$&$&'):COL[c];return lab([1,3,5].map(j=>parseInt(h.substr(j,2),16)))});
+function paintCrop(grid){
+  const z=+$('zoom').value*300/Math.min(img.width,img.height),w=img.width*z,h=img.height*z;
+  g.fillStyle='#000';g.fillRect(0,0,300,300);
+  g.drawImage(img,150-w/2+ox,150-h/2+oy,w,h);
+  if(!grid)return;
+  g.strokeStyle='#fff';g.lineWidth=2;
+  for(let j=0;j<4;j++){g.strokeRect(30+j*80,30,0,240);g.strokeRect(30,30+j*80,240,0)}
+}
+function classify(){
+  const ref=DEF.map((d,f)=>shots[f]?shots[f][4]:d),left=[8,8,8,8,8,8],list=[];
+  for(let n=0;n<54;n++){
+    const f=Math.floor(n/9),k=n%9;
+    if(k==4)continue;
+    const v=shots[f]&&shots[f][k];
+    if(v){s[n]='';ref.forEach((r,c)=>list.push([dist(v,r),n,c]))}
+    else if(s[n])left[F.indexOf(s[n])]--;
+  }
+  list.sort((a,b)=>a[0]-b[0]);
+  for(const [,n,c] of list)if(!s[n]&&left[c]>0){s[n]=F[c];left[c]--}
+}
+[...F].forEach((c,f)=>{
+  const b=document.createElement('button');
+  b.textContent=NAME[c]+'面';b.style.background=COL[c];b.style.color='#111';
+  b.onclick=()=>{face=f;$('file').value='';$('file').click()};
+  $('ups').append(b);
+});
+$('file').onchange=async()=>{
+  const file=$('file').files[0];if(!file)return;
+  try{img=await createImageBitmap(file)}catch{reset('讀不到這張照片，請改用 JPG 或 PNG。');return}
+  ox=oy=0;$('zoom').value=1;$('crop').hidden=false;
+  const c=F[face],up={U:'藍',D:'綠'}[c]||'白';
+  $('tip').textContent=`${NAME[c]}色中心那一面，${up}色面朝上。拖曳和縮放照片，讓九格對齊框線。`;
+  paintCrop(true);$('crop').scrollIntoView();
+};
+$('zoom').oninput=()=>paintCrop(true);
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag)return;const q=300/cv.clientWidth;ox+=(e.clientX-drag[0])*q;oy+=(e.clientY-drag[1])*q;drag=[e.clientX,e.clientY];paintCrop(true)};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+$('cancel').onclick=()=>$('crop').hidden=true;
+$('apply').onclick=()=>{
+  if($('solve').disabled)return;
+  paintCrop(false);
+  if(states.length)s=[...states[i]];
+  shots[face]=[...Array(9)].map((_,k)=>{
+    const off=k==4?20:0,d=g.getImageData(58+k%3*80+off,58+Math.floor(k/3)*80+off,24,24).data,m=[[],[],[]];
+    for(let p=0;p<d.length;p+=4)for(let j=0;j<3;j++)m[j].push(d[p+j]);
+    return lab(m.map(a=>a.sort((x,y)=>x-y)[a.length>>1]));
+  });
+  classify();$('crop').hidden=true;
+  reset(`已讀取 ${Object.keys(shots).length}/6 面。全部讀完後請逐格核對，錯的直接塗改。`);
+};
 $('solve').onclick=()=>{
   if(states.length)s=[...states[i]];
   reset();
@@ -158,11 +226,11 @@ $('solve').onclick=()=>{
     }
     states=[str.split('')];
     for(const m of moves){c.move(m);states.push(c.asString().split(''))}
-    s=[...states[0]];i=0;$('solve').disabled=false;draw();
+    shots={};s=[...states[0]];i=0;$('solve').disabled=false;draw();
   },80);
 };
-$('rand').onclick=()=>{if($('solve').disabled)return;s=Cube.random().asString().split('');reset('已產生打亂狀態，按「計算解法」。')};
-$('clear').onclick=()=>{if($('solve').disabled)return;s=blank();reset()};
+$('rand').onclick=()=>{if($('solve').disabled)return;shots={};s=Cube.random().asString().split('');reset('已產生打亂狀態，按「計算解法」。')};
+$('clear').onclick=()=>{if($('solve').disabled)return;shots={};s=blank();reset()};
 $('prev').onclick=()=>{i--;draw()};
 $('next').onclick=()=>{i++;draw()};
 s=blank();draw();
