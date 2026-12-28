@@ -88,6 +88,35 @@ function check(str){
   if(sum(c.eo)%2)return'有一個邊塊被翻面了，請核對顏色；若無誤，需手動把邊塊翻回。';
   if(par(c.cp)!=par(c.ep))return'有兩塊位置對調了，請核對顏色或方塊是否裝錯。';
 }
+const ALL=[...F].flatMap(f=>[f,f+'2',f+"'"]);
+const inv=m=>m[1]=='2'?m:m[1]?m[0]:m+"'";
+function levels(start,depth,seen,visit){
+  let cur=[[Cube.fromString(start),[]]];seen.set(start,[]);
+  for(let d=0;;d++){
+    if(visit&&visit(cur))return;
+    if(d==depth)return;
+    const next=[];
+    for(const [c,p] of cur)for(const m of ALL){
+      if(p.length&&p[p.length-1][0]==m[0])continue;
+      const n=c.clone();n.move(m);
+      const k=n.asString();
+      if(!seen.has(k)){const q=[...p,m];seen.set(k,q);next.push([n,q])}
+    }
+    cur=next;
+  }
+}
+function shortest(str){
+  const back=new Map();levels(new Cube().asString(),4,back);
+  let best=null;
+  levels(str,4,new Map(),list=>{
+    for(const [c,p] of list){
+      const q=back.get(c.asString());
+      if(q&&(!best||p.length+q.length<best.length))best=[...p,...[...q].reverse().map(inv)];
+    }
+    return best;
+  });
+  return best;
+}
 for(const c of F){
   const b=document.createElement('button');
   b.dataset.c=c;b.style.background=COL[c];
@@ -116,9 +145,12 @@ $('solve').onclick=()=>{
   $('solve').disabled=true;
   $('move').textContent=ready?'計算中…':'計算中，第一次約需數秒…';
   setTimeout(()=>{
-    if(!ready){Cube.initSolver();ready=true}
     const c=Cube.fromString(str);
-    moves=c.solve().trim().split(/\s+/);
+    moves=shortest(str);
+    if(!moves){
+      if(!ready){Cube.initSolver();ready=true}
+      moves=c.solve().trim().split(/\s+/);
+    }
     states=[str.split('')];
     for(const m of moves){c.move(m);states.push(c.asString().split(''))}
     s=[...states[0]];i=0;$('solve').disabled=false;draw();
